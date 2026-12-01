@@ -99,7 +99,7 @@ DEFAULT_OUT = str(Path.home() / "Videos" / "Bounce Studio")
 class Settings:
     mode: str = "Escape"
     ball_growth: float = 0.0          # % bigger per hit (all modes)
-    gap_start: float = 70.0; gap_min: float = 20.0; gap_max: float = 90.0  # Gap Rings, degrees
+    gap_start: float = 60.0; gap_min: float = 10.0; gap_max: float = 90.0  # Gap Rings, degrees
     gap_shrink: float = 4.0; gap_expand: float = 300.0; ring_spin: float = 45.0  # degrees / second
     melody: str = "Ode to Joy"; midi_path: str = ""; melody_only: bool = False
     instrument: str = "Piano"; transpose: int = 0; note_length: float = 0.0
@@ -261,7 +261,7 @@ MODE_PRESETS = {  # applied (animated) when you switch modes in the GUI
                    start_speed=900, line_ratio=.6),
     "Grow": dict(ball_radius=12, ball_growth=8, gravity=2000, min_speed=1300, start_speed=800),
     "Gap Rings": dict(rings=10, inner_radius=110, ball_radius=10, ball_growth=0, gravity=1600, min_speed=1200,
-                      start_speed=700, line_ratio=.3, gap_start=70, gap_min=20, gap_shrink=4),
+                      start_speed=700, line_ratio=.3, gap_start=60, gap_min=10, gap_shrink=4),
 }
 
 
@@ -511,9 +511,10 @@ class GapRingsScene(BaseScene):
         self.N = max(1, st.rings); outer = max(self.fit, st.inner_radius + 10)
         self.spacing = (outer - st.inner_radius) / max(1, self.N - 1) if self.N > 1 else 60.0
         self.radii = st.inner_radius + np.arange(self.N) * self.spacing
-        self.angles = rng.uniform(0, 2 * math.pi, self.N)
-        self.speeds = math.radians(st.ring_spin) * np.where(np.arange(self.N) % 2, -1, 1) * (1 + .08 * np.arange(self.N))
-        self.gaps = np.full(self.N, math.radians(st.gap_start)); self.flashes = np.zeros(self.N)
+        self.angles = np.full(self.N, rng.uniform(0, 2 * math.pi))  # every opening lines up
+        self.speeds = np.full(self.N, math.radians(st.ring_spin))   # and they all spin together
+        self.gaps = np.full(self.N, math.radians(min(st.gap_min, st.gap_start)))  # waiting rings: small opening
+        self.gaps[0] = math.radians(st.gap_start); self.flashes = np.zeros(self.N)
         self.cols = [self.pal(i / self.N) for i in range(self.N)]
         self.thick = float(np.clip(self.spacing * st.line_ratio, 3, 24))
         self.k, self.passing, self.pops, self.last_pop = 0, False, [], 0.0
@@ -532,13 +533,17 @@ class GapRingsScene(BaseScene):
         st = self.st; self.angles += self.speeds * dt
         k = self.k; r = self.radii[k]; d = self.p - (self.cx, self.cy); dist = math.hypot(*d)
         if dist == 0: return
+        lo, hi, shrink = math.radians(st.gap_min), math.radians(st.gap_max), math.radians(st.gap_shrink) * dt
         diff = _angdiff(math.atan2(d[1], d[0]), self.angles[k]); half = self.gaps[k] / 2
-        if abs(diff) < half and dist > r - self.br * 2.5:  # ball is in the opening: it widens
-            self.gaps[k] = min(math.radians(st.gap_max), self.gaps[k] + math.radians(st.gap_expand) * dt)
+        age = self.t - self.last_pop
+        if k and age < .5:  # a freshly active ring opens up from the small waiting size
+            self.gaps[k] = lo + (math.radians(st.gap_start) - lo) * age / .5
+        elif abs(diff) < half and dist > r - self.br * 2.5:  # ball is in the opening: it widens
+            self.gaps[k] = min(hi, self.gaps[k] + math.radians(st.gap_expand) * dt)
         elif self.t - self.last_pop > 8:  # stuck too long: the opening slowly gives way again
-            self.gaps[k] = min(math.radians(st.gap_max), self.gaps[k] + math.radians(st.gap_shrink) * dt)
+            self.gaps[k] = min(hi, self.gaps[k] + shrink)
         else:  # otherwise it slowly closes
-            self.gaps[k] = max(math.radians(st.gap_min), self.gaps[k] - math.radians(st.gap_shrink) * dt)
+            self.gaps[k] = max(lo, self.gaps[k] - shrink)
         if self.passing:
             if dist - self.br > r: self._pop()
             elif dist + self.br < r: self.passing = False
@@ -1045,7 +1050,7 @@ class Studio(QMainWindow):
             d.update(rings=r.randrange(120, 420, 10), inner_radius=r.randrange(120, 300, 5),
                      line_ratio=round(r.uniform(.3, .9) * 20) / 20, hit_growth=round(r.uniform(1.04, 1.11) / .005) * .005)
         elif mode == "Gap Rings":
-            d.update(rings=r.randint(6, 14), ring_spin=r.randrange(20, 120, 5), gap_start=r.randrange(45, 100),
+            d.update(rings=r.randint(6, 14), ring_spin=r.randrange(20, 120, 5), gap_start=r.randrange(45, 80),
                      line_ratio=round(r.uniform(.2, .5) * 20) / 20)
         else:
             d.update(ball_growth=r.choice([5, 6, 7, 8, 10]))
